@@ -63,6 +63,93 @@ export function addStudent(
   };
 }
 
+export interface CsvImportResult {
+  store: AttendanceStore;
+  added: number;
+  skipped: number;
+}
+
+function parseCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      cells.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur);
+  return cells.map((c) => c.trim());
+}
+
+export function importStudentsCsv(
+  store: AttendanceStore,
+  classId: string,
+  csvText: string,
+  idGen: (index: number) => string = (index) => `stu-${Date.now()}-${index}`,
+): CsvImportResult {
+  const cls = store.classes.find((c) => c.id === classId);
+  if (!cls) throw new Error("Class not found.");
+  const existingRolls = new Set(cls.students.map((s) => s.rollNo.trim().toLowerCase()));
+  const lines = csvText.split(/\r?\n/);
+  const newStudents: Student[] = [];
+  let skipped = 0;
+  let lineIndex = 0;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const cells = parseCsvLine(line);
+    const [rollNo = "", name = ""] = cells;
+    // Skip a header row like "rollNo,name"
+    if (lineIndex === 0 && /^roll/i.test(rollNo) && /^name/i.test(name)) {
+      lineIndex++;
+      continue;
+    }
+    lineIndex++;
+    if (!rollNo || !name) {
+      skipped++;
+      continue;
+    }
+    const key = rollNo.toLowerCase();
+    if (existingRolls.has(key)) {
+      skipped++;
+      continue;
+    }
+    existingRolls.add(key);
+    newStudents.push({ id: idGen(newStudents.length), rollNo, name });
+  }
+  if (newStudents.length === 0) {
+    return { store, added: 0, skipped };
+  }
+  return {
+    store: {
+      ...store,
+      classes: store.classes.map((c) =>
+        c.id === classId ? { ...c, students: [...c.students, ...newStudents] } : c,
+      ),
+    },
+    added: newStudents.length,
+    skipped,
+  };
+}
+
 export function removeStudent(store: AttendanceStore, classId: string, studentId: string): AttendanceStore {
   return {
     ...store,
